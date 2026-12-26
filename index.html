@@ -5,24 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>しーっ！ 図書館鬼ごっこ</title>
 <meta name="description" content="音を立てたら終わり。静かな図書館で鬼から逃げきるブラウザゲーム。">
-<meta name="theme-color" content="#18211e">
+<meta name="theme-color" content="#f4f6f5">
 <meta property="og:title" content="しーっ！ 図書館鬼ごっこ">
 <meta property="og:description" content="音を立てたら終わり。静かな図書館で鬼から逃げきるブラウザゲーム。">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M7 11 3 1l10 6zM25 11l4-10-10 6z' fill='%23f3dfa0'/><circle cx='16' cy='18' r='12' fill='%23d8402f'/><circle cx='11.500' cy='16' r='2.500' fill='%23fff6d8'/><circle cx='20.500' cy='16' r='2.500' fill='%23fff6d8'/><rect x='14.500' y='17' width='3' height='13' rx='1.500' fill='%23fff6d8'/></svg>">
-<link rel="preload" href="fonts/dela.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23f4f6f5'/><g fill='none' stroke='%231f45ff' stroke-width='2'><circle cx='16' cy='16' r='9.500'/><circle cx='16' cy='16' r='14'/></g><circle cx='16' cy='16' r='5' fill='%231f45ff'/></svg>">
+<link rel="preload" href="fonts/biz-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-screen="title">
-<canvas id="view" aria-label="ゲーム画面"></canvas>
+<body data-screen="title" data-look="day">
+<canvas id="view" aria-label="館内図"></canvas>
 
 <div id="hud">
-  <div class="clock"><span id="clockLabel">閉館まで</span><b id="clock">1:00</b></div>
+  <div class="time"><span class="floor" id="floorNo">1F</span><p><span id="clockLabel">閉館まで</span><b id="clock">1:00</b></p></div>
   <div class="anger" id="anger" role="meter" aria-label="司書のいらいら" aria-valuemin="0" aria-valuemax="100">
     <span>司書のいらいら</span>
-    <div class="bar"><i id="angerFill"></i></div>
+    <div class="scale"><i id="angerFill"></i></div>
   </div>
-  <div class="cover" id="cover"><span id="coverName">次の鐘</span><div class="bar"><i id="coverFill"></i></div></div>
-  <div class="bag"><span class="eraser" aria-hidden="true"></span><b id="erasers">3</b><span class="slip" aria-hidden="true"></span><b id="marks">0</b></div>
+  <div class="cover" id="cover"><span id="coverName">次の鐘</span><div class="scale thin"><i id="coverFill"></i></div></div>
+  <p class="bag"><span>消しゴム <b id="erasers">3</b></span><span>しおり <b id="marks">0</b></span></p>
   <button id="pauseBtn" type="button" aria-label="一時停止"></button>
 </div>
 <div id="banner" aria-live="polite"></div>
@@ -38,36 +38,37 @@
 </div>
 
 <main id="title" class="screen">
-  <header>
+  <header id="board">
     <h1>しーっ！</h1>
-    <p class="sub">図書館鬼ごっこ</p>
+    <p class="sub">図書館鬼ごっこ 館内図</p>
     <p class="lead">鬼に捕まってもおしまい。<br>音を立てても、おしまい。</p>
   </header>
-  <section class="card">
-    <h2>貸出カード</h2>
+  <div id="signs">
     <ol id="stages"></ol>
-    <dl class="keys" id="keys"></dl>
-    <div class="opts">
-      <button type="button" id="micBtn" aria-pressed="false">本気モード</button>
-      <p id="micNote">マイクを使い、現実で立てた音もゲーム内に響きます。イヤホン推奨。音は録音も送信もしません。</p>
+    <div class="notes">
+      <section><h2>凡例</h2><ul id="legend"></ul></section>
+      <section><h2>歩き方</h2><dl class="keys" id="keys"></dl></section>
+      <section class="mic"><h2>本気モード</h2><p id="micNote">マイクを使い、現実で立てた音もゲーム内に響きます。イヤホン推奨。音は録音も送信もしません。</p><button type="button" id="micBtn" aria-pressed="false">マイクを使う</button></section>
     </div>
-  </section>
+  </div>
 </main>
 
 <div id="pause" class="screen">
-  <section class="card small">
+  <section class="box">
     <h2>一時停止</h2>
     <div class="row"><button type="button" class="main" id="resumeBtn">つづける</button><button type="button" id="muteBtn">音を消す</button><button type="button" id="quitBtn">やめる</button></div>
   </section>
 </div>
 
 <div id="result" class="screen">
-  <section class="card small">
-    <div class="seal" id="seal"></div>
+  <section id="sheet">
+    <p id="resFloor"></p>
     <h2 id="resTitle"></h2>
+    <p id="resStars"></p>
     <p id="resText"></p>
     <dl id="resStats"></dl>
-    <div class="row"><button type="button" class="main" id="nextBtn"></button><button type="button" id="retryBtn">もう一度</button><button type="button" id="titleBtn">カードに戻る</button></div>
+    <p class="note">青い線はあなたの足どり。太いほど足音が大きかった場所です。点線は鬼の足どり。</p>
+    <div class="row"><button type="button" class="main" id="nextBtn"></button><button type="button" id="retryBtn">もう一度</button><button type="button" id="titleBtn">館内図に戻る</button></div>
   </section>
 </div>
 <noscript>このゲームにはJavaScriptが必要です。</noscript>

@@ -5,7 +5,6 @@ import { Sound, Mic } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'silent-library-tag:v1';
-const PAPER = '#f4eedb', RED = '#e4503c', YELLOW = '#f5c02e';
 const COVER = {
   bell: { next: '次の鐘', on: '鐘の音', warn: 'もうすぐ鐘が鳴る', go: '鐘が鳴っている！ いまなら走れる' },
   train: { next: '次の電車', on: '電車の音', warn: '電車が近づいてくる', go: '電車が通過中！ いまなら走れる' },
@@ -21,9 +20,10 @@ try { save = JSON.parse(localStorage.getItem(SAVE)) ?? {}; } catch { /* 保存�
 const store = () => { try { localStorage.setItem(SAVE, JSON.stringify(save)); } catch { /* 同上 */ } };
 
 let screen = 'title', game, stageIndex = 0, last = 0, acc = 0, now = 0, beat = 0, endAt = 0, lastTick = 0, closing = false;
+let log = null, logAt = 0;
 let loudCount = 0, lastLoud = '', told = new Set(), tips = [];
 
-function show(name) { screen = name; document.body.dataset.screen = name; }
+function show(name) { screen = name; if (name !== 'play') document.body.classList.remove('masked'); document.body.dataset.screen = name; }
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 // ---- 入力 ----
@@ -90,19 +90,22 @@ hold('padRun', 'run'); hold('padQuiet', 'quiet');
 $('padThrow').addEventListener('pointerdown', (e) => { e.preventDefault(); if (screen === 'play') game.throwEraser(); });
 
 // ---- 画面 ----
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const starText = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 function buildTitle() {
   $('stages').replaceChildren(...STAGES.map((s, i) => {
-    const li = document.createElement('li'), b = document.createElement('button'), text = document.createElement('span');
-    const name = document.createElement('strong'), note = document.createElement('small'), st = document.createElement('span');
-    b.type = 'button'; name.textContent = s.name; note.textContent = s.note;
-    const rec = save[s.id];
-    st.className = rec ? 'stamp' : 'stamp none';
-    if (rec) st.innerHTML = s.id === 'endless' ? `記録<br>${fmt(rec.best)}` : `逃切<br>${'★'.repeat(rec.stars)}`;
-    text.append(name, note); b.append(text, st); li.append(b);
+    const li = el('li'), b = el('button'), rec = save[s.id];
+    b.type = 'button';
+    b.append(el('span', 'floor', s.floor), el('strong', '', s.name), el('small', '', s.note),
+      el('span', rec ? 'rec' : 'rec none', !rec ? 'まだ行っていません' : s.id === 'endless' ? `最長 ${fmt(rec.best)}` : `逃げきり ${starText(rec.stars)}`));
     b.addEventListener('click', () => start(i));
+    li.append(b);
     return li;
   }));
 }
+$('legend').append(...[['you', '現在地（あなた）'], ['oni', '鬼。点線の内側が視界'], ['lib', '司書。前では鬼も走れない'], ['creak', 'きしむ床'], ['pile', '本の山。忍び足で通る'], ['dust', 'ほこり。くしゃみが出る'], ['mark', 'しおり。5枚で★']].map(([k, t]) => {
+  const li = el('li'), c = el('canvas'); view.icon(c, k); li.append(c, el('span', '', t)); return li;
+}));
 const rows = touch
   ? [['スティック', '歩く'], ['そーっと', '忍び足。くしゃみもスマホもこれで止める'], ['走る', '速い。でも足音が響く'], ['消しゴム', '向いている方へ投げて音で鬼を釣る']]
   : [['W A S D', '歩く。矢印キーでも可'], ['Space', '忍び足。くしゃみもスマホもこれで止める'], ['Shift', '走る。速いけれど足音が響く'], ['クリック / E', '消しゴムを投げて音で鬼を釣る']];
@@ -115,8 +118,8 @@ function toTitle() {
   buildTitle();
   game = new Game(STAGES[Math.floor(Math.random() * 3)], Date.now(), true);
   view.setGame(game);
-  view.cam.x = game.world.pw / 2; view.cam.y = game.world.ph / 2;
   say('', 0); hint('', 0);
+  document.body.dataset.look = 'day';
   show('title');
 }
 
@@ -130,11 +133,14 @@ function start(i) {
   releaseAll();
   acc = 0; endAt = 0; lastTick = 0; closing = false; loudCount = 0; lastLoud = ''; told = new Set();
   tips = i === 0 && !save.weekday ? [
-    [0.6, '閉館まで60秒。赤い面の鬼から逃げきろう'],
+    [0.6, '閉館まで60秒。黒い「鬼」の印から逃げきろう'],
     [6, `歩くと小さな足音がする。鬼が近いときは ${quietKey} で忍び足`],
-    [18, '赤いしおりを5枚集めると星がふえる'],
+    [18, 'しおりを5枚集めると星がふえる'],
     [27, `消しゴムを投げると、落ちた音に鬼が釣られる`],
   ] : [[0.6, i === 3 ? 'いつまで逃げられる？' : `閉館まで${STAGES[i].time}秒、逃げきろう`]];
+  log = { path: [], onis: [], noises: [] }; logAt = 0;
+  document.body.dataset.look = STAGES[i].look;
+  $('floorNo').textContent = STAGES[i].floor;
   $('clockLabel').textContent = game.stage.time === Infinity ? '居残り時間' : '閉館まで';
   say('', 0); hint('', 0);
   show('play');
@@ -149,8 +155,8 @@ function finish() {
   if (endless) { record = game.t > (save[s.id]?.best ?? 0); if (record) save[s.id] = { best: game.t }; }
   else if (stars > (save[s.id]?.stars ?? 0)) save[s.id] = { stars };
   store();
-  const seal = $('seal');
-  seal.innerHTML = { clear: `逃切<small>${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</small>`, caught: '捕獲', ejected: '退館<br>処分' }[how];
+  $('resFloor').textContent = `${s.floor}　${s.name}`;
+  $('resStars').textContent = how === 'clear' ? starText(stars) : '';
   $('resTitle').textContent = { clear: '逃げきった！', caught: '捕まった！', ejected: 'つまみ出された' }[how];
   $('resText').textContent = {
     clear: game.peakAnger < 15 ? '閉館時刻。あなたがいたことに、誰も気づいていません。' : '閉館時刻。何食わぬ顔で図書館を出ました。',
@@ -165,10 +171,10 @@ function finish() {
     ...line('大きな音を立てた回数', `${loudCount}回`),
   );
   const next = how === 'clear' && stageIndex < STAGES.length - 1;
-  $('nextBtn').hidden = !next; $('nextBtn').textContent = '次の日へ';
+  $('nextBtn').hidden = !next; $('nextBtn').textContent = `${STAGES[stageIndex + 1]?.floor}へ`;
   $('retryBtn').classList.toggle('main', !next);
   show('result'); sound.stamp();
-  $(next ? 'nextBtn' : 'retryBtn').focus();
+  $(next ? 'nextBtn' : 'retryBtn').focus({ preventScroll: true }); $('sheet').scrollTop = 0;
 }
 $('nextBtn').onclick = () => start(stageIndex + 1);
 $('retryBtn').onclick = () => start(stageIndex);
@@ -199,61 +205,68 @@ function once(key, s) { if (told.has(key) || save.exam || game.sneeze || game.ph
 function handle(e) {
   const p = game.player, pan = e.x === undefined ? 0 : (e.x - p.x) / 380;
   const ring = (r, color, o = {}) => view.add({ kind: 'ring', x: e.x, y: e.y, r, color, life: 0.7, ...o });
-  const word = (s, size, color, o = {}) => view.add({ kind: 'word', s, x: e.x, y: e.y - 52, size, color, life: 1.1, rot: (Math.random() - 0.5) * 0.3, ...o });
+  const word = (s, size, color, o = {}) => view.add({ kind: 'word', s, x: e.x, y: e.y - 34, size, color, life: 1.1, ...o });
   const cover = COVER[e.kind];
   switch (e.type) {
     case 'noise': {
-      const big = e.cost >= 6 && e.src !== 'oniPile', loud = Math.min(1, e.cost / 26);
+      const theirs = e.src === 'oniPile', big = e.cost >= 6 && !theirs, loud = Math.min(1, e.cost / 26), color = theirs ? 'ink' : 'sound';
       if (e.src === 'step') sound.step(e.cost > 1);
       else if (e.src === 'creak') sound.creak(Math.min(1.3, 0.25 + e.cost / 8));
-      else if (e.src === 'pile' || e.src === 'oniPile') { sound.crash(pan); view.jolt(12); }
+      else if (e.src === 'pile' || theirs) { sound.crash(pan); view.jolt(12); }
       else if (e.src === 'sneeze') { sound.sneeze(); view.jolt(9); }
       else if (e.src === 'phone') sound.phone();
       else if (e.src === 'eraser') sound.eraser(pan);
-      if (big && !e.masked) { loudCount++; lastLoud = e.word; }
+      if (e.cost >= 6 && !e.masked) view.gaze = { x: e.x, y: e.y };
+      if (big && !e.masked) { loudCount++; lastLoud = e.word; log.noises.push({ x: e.x, y: e.y, cost: e.cost, word: e.word, i: log.path.length }); }
       else if (!e.masked && e.cost > 2 && e.src === 'step') lastLoud = 'バタバタという足音';
-      if (e.src === 'step' && e.cost < 1) ring(e.masked ? 30 : e.radius * 0.6, PAPER, { a: 0.28, lw: 1.5, life: 0.5 });
-      else if (e.masked) { ring(50, YELLOW, { a: 0.5, dash: true }); word(e.word, 15, YELLOW, { hollow: true }); }
+      if (e.masked) { ring(e.cost < 1 ? 24 : 46, color, { a: 0.7, dash: true, lw: 1.2 }); break; }
+      if (e.src === 'step' && e.cost < 1) ring(e.radius * 0.6, color, { a: 0.55, lw: 1.1, life: 0.5 });
       else {
-        const color = e.src === 'oniPile' ? RED : PAPER;
-        ring(e.radius, color, { n: big ? 4 : 2, lw: 2 + loud * 4, life: 0.7 + loud * 0.6, a: 0.45 + loud * 0.4 });
-        word(e.word, 17 + loud * 34, color);
+        const wave = e.cost >= 6;
+        ring(e.radius, color, { n: wave ? 5 + Math.round(loud * 7) : 3, gap: 7 + loud * 4, lw: 1.3 + loud * 1.4, life: 0.8 + loud * 0.8, a: 0.6 + loud * 0.4, s: wave ? e.word : '', ws: 13 + loud * 15 });
+        word(e.word, 14 + loud * 32, color);
       }
-      if (e.src === 'creak') once('creak', '板がむき出しの床はきしむ。よけるか、忍び足で');
+      if (e.src === 'creak') once('creak', '横縞の床はきしむ。よけるか、忍び足で');
       if (e.src === 'pile') once('pile', '本の山のそばは忍び足で通ろう');
-      if (e.src === 'step' && e.cost > 1 && !e.masked) once('run', '走ると足音が響く。司書のいらいらが満ちたら退館だ');
+      if (e.src === 'step' && e.cost > 1) once('run', '走ると足音が響く。司書のいらいらが満ちたら退館だ');
       break;
     }
     case 'tiptoe': sound.tiptoe(); break;
     case 'oniStep':
       sound.oniStep(e.d, pan, e.chase);
-      if (e.d < 430) {
-        ring(e.chase ? 46 : 32, RED, { lw: 2.5, life: 0.55, a: 0.75 });
-        if (e.chase || Math.random() < 0.4) word(e.chase ? 'ドッ' : 'ヒタ', e.chase ? 16 : 12, RED, { y: e.y - 14, life: 0.6 });
-      }
+      if (e.d < 430) ring(e.chase ? 44 : 30, 'ink', { n: e.chase ? 2 : 1, lw: 1.6, life: 0.55 });
+      if (e.d < 430 && !game.world.sees(p, e)) word(e.chase ? 'ドッ' : 'ヒタ', e.chase ? 16 : 12, 'ink', { y: e.y - 12, life: 0.6 });
       break;
     case 'spotted': sound.spotted(); view.jolt(3); say('見つかった！', 1.3); once('spot', '棚の陰に入って視線を切ろう。司書の前では鬼も走れない'); break;
-    case 'lost': word('…どこだ？', 14, YELLOW); break;
-    case 'oniHear': word('ん？', 16, YELLOW); break;
-    case 'oniScolded': word('しずかに！', 24, PAPER, { life: 1.8, y: e.y - 88 }); say('鬼が叱られている！', 2.2); break;
+    case 'oniScolded': word('しずかに！', 24, 'ink', { life: 1.8, y: e.y - 58 }); say('鬼が叱られている！', 2.2); break;
     case 'newOni': say('鬼がふえた！', 2.4); sound.spotted(); break;
-    case 'shush': sound.shush(pan); word('しーっ！', 40, PAPER, { life: 1.8 }); view.add({ kind: 'word', s: 'しーっ！', x: p.x, y: p.y - 96, size: 34, color: PAPER, life: 1.5 }); view.jolt(4); break;
-    case 'noRun': sound.shush(pan); word('走らない！', 25, PAPER, { life: 1.6 }); break;
+    case 'shush':
+      sound.shush(pan); view.jolt(4);
+      ring(560, 'ink', { s: 'しーっ', ws: 24, n: 2, life: 1.5 }); word('しーっ！', 38, 'ink', { life: 1.8 });
+      say('しーっ！', 1.5); break;
+    case 'noRun': sound.shush(pan); word('走らない！', 24, 'ink', { life: 1.6 }); break;
     case 'maskWarn':
       if (e.kind === 'thunder') view.flash = 1;
       say(cover.warn, e.warn); break;
     case 'maskStart': sound[e.kind](e.dur); say(cover.go, e.dur); if (e.kind !== 'bell') view.jolt(5); break;
     case 'maskEnd': say('', 0); break;
     case 'sneezeWarn': sound.inhale(); hint(`くしゃみが出そう！ ${quietKey} を押しつづけてこらえる`, 3); break;
-    case 'held': sound.relief(); hint('', 0); word('…ふぅ', 17, '#a9e6bb'); break;
+    case 'held': sound.relief(); hint('', 0); word('…ふぅ', 16, 'sound'); break;
     case 'phoneWarn': sound.tone({ type: 'square', freq: 148, peak: 0.03, decay: 0.2 }); hint(`マナーモードを忘れてた！ 立ち止まって ${quietKey} で止める`, 4); break;
-    case 'silenced': sound.relief(); hint('', 0); word('ピッ', 17, '#a9e6bb'); break;
-    case 'mark': sound.mark(); word(e.bonus ? '消しゴム+1' : 'しおり', 16, YELLOW); break;
-    case 'over':
+    case 'silenced': sound.relief(); hint('', 0); word('ピッ', 16, 'sound'); break;
+    case 'mark': sound.mark(); word(e.bonus ? '消しゴム+1' : 'しおり', 15, 'sound'); break;
+    case 'over': {
+      hint('', 0); say('', 0);
       endAt = now + (e.how === 'clear' ? 0.9 : 1.5);
-      if (e.how === 'caught') { sound.scream(); view.jolt(14); view.add({ kind: 'word', s: 'ひゃああっ！！', x: p.x, y: p.y - 70, size: 46, color: PAPER, life: 3, rot: -0.08 }); view.add({ kind: 'ring', x: p.x, y: p.y, r: 900, color: PAPER, n: 6, lw: 5, life: 1.4 }); }
-      if (e.how === 'ejected') { sound.shush(); view.add({ kind: 'word', s: 'お引き取りください', x: p.x, y: p.y - 80, size: 32, color: PAPER, stroke: '#c5321f', life: 3 }); }
+      const at = { x: p.x, y: p.y };
+      if (e.how === 'caught') {
+        sound.scream(); view.jolt(14); view.gaze = at; game.readers.forEach((r) => { r.stare = 1; });
+        view.add({ kind: 'ring', ...at, r: 900, color: 'sound', n: 14, gap: 12, lw: 2.5, life: 1.6, s: 'ひゃああっ！！', ws: 30 });
+        view.add({ kind: 'word', s: 'ひゃああっ！！', x: p.x, y: p.y - 44, size: 44, color: 'sound', life: 2 });
+      }
+      if (e.how === 'ejected') { sound.shush(); view.add({ kind: 'word', s: 'お引き取りください', x: p.x, y: p.y - 44, size: 32, color: 'ink', life: 2 }); }
       if (e.how === 'clear') sound.bell(2);
+    }
   }
 }
 
@@ -268,7 +281,17 @@ function hud() {
   // 雷だけは、いつ来るか教えない
   const k = m.active ? (m.until - g.t) / c.dur : c.kind === 'thunder' ? 0 : 1 - (m.at - g.t) / (m.start === undefined ? c.first : c.every);
   $('coverFill').style.transform = `scaleX(${Math.max(0, Math.min(1, k))})`;
+  document.body.classList.toggle('masked', m.active && !g.over);
   $('erasers').textContent = g.erasers; $('marks').textContent = g.marks;
+}
+
+// パネルに隠れない、図面を見せる範囲
+function area() {
+  const W = innerWidth, H = innerHeight, tall = H > W;
+  if (screen === 'title') { const r = $('board').getBoundingClientRect(), q = $('signs').getBoundingClientRect(); return tall ? [0, 0, W, 170] : [r.right, 0, W - r.right, Math.max(200, q.top)]; }
+  if (screen === 'result') { const r = $('sheet').getBoundingClientRect(); return r.left > 20 ? [12, 12, r.left - 24, H - 24] : [8, 8, W - 16, Math.max(120, r.top - 16)]; }
+  const top = $('hud').offsetHeight;
+  return [0, top, W, H - top - (touch && tall ? 190 : 64)];
 }
 
 function frame(ms) {
@@ -284,8 +307,14 @@ function frame(ms) {
     acc += dt;
     const inp = input();
     while (acc >= 1 / 60) { acc -= 1 / 60; game.update(1 / 60, inp); }
+    if (screen === 'play' && !game.over && game.t >= logAt) { // 結果で見せる足どり
+      logAt = game.t + 0.1;
+      log.path.push([game.player.x, game.player.y, game.player.mode]);
+      game.onis.forEach((o, i) => (log.onis[i] ??= []).push([o.x, o.y]));
+    }
     const events = game.drain();
     if (screen === 'play') events.forEach(handle);
+    else for (const e of events) if (e.type === 'oniStep') view.add({ kind: 'ring', x: e.x, y: e.y, r: 34, color: 'ink', life: 0.6 });
   }
   if (screen === 'play') {
     if (tips.length && game.t >= tips[0][0] && !game.sneeze && !game.phone) hint(tips.shift()[1]);
@@ -305,12 +334,11 @@ function frame(ms) {
     if (game.over && now >= endAt) finish();
   }
   beat = Math.max(0, beat - dt * 2.4);
-  const tall = innerHeight > innerWidth;
-  view.draw(live ? dt : 0, { now, danger, beat, demo: game.demo, pad: touch ? (tall ? [130, 210] : [60, 30]) : [60, 60] });
+  view.draw(live || screen === 'result' ? dt : 0, { now, danger, beat, demo: game.demo, review: screen === 'result', log, area: area() });
   requestAnimationFrame(frame);
 }
 
 toTitle();
-document.fonts?.load('20px "Dela Gothic One"', 'しーっ！');
+for (const w of [400, 700]) document.fonts?.load(`${w} 20px "BIZ UDPGothic"`, '鬼').then(() => {}, () => {});
 requestAnimationFrame(frame);
 if (new URLSearchParams(location.search).has('debug')) window.dbg = { get game() { return game; }, start, view, mic };

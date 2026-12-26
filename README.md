@@ -35,4 +35,9 @@ node test/balance.js weekday   # ボットに遊ばせて難易度を見る
 - `js/stages.js` マップとステージ設定
 - `js/render.js` Canvas 描画 / `js/audio.js` 効果音の合成とマイク / `js/main.js` 入力と画面
 
-フォントは [Dela Gothic One](https://github.com/syakuzen/DelaGothic) と [Klee One](https://github.com/fontworks-fonts/Klee)（SIL OFL 1.1）を、使う文字だけに絞って同梱しています。文言を増やしたときに書体が変わる文字があれば、サブセットを作り直してください。
+### 見た目のきまり
+
+白い紙に黒い線の館内図として描いています。**黒は図書館と他人、青は自分と自分の音**だけに使います。
+鐘などで音がかき消される間は図面全体が青くなり、自分の音がそこに紛れます。
+
+フォントは BIZ UDPGothic（SIL OFL 1.1）を、使う文字だけに絞って同梱しています。文言を変えたら `tools/subset-fonts.py` で作り直してください。
